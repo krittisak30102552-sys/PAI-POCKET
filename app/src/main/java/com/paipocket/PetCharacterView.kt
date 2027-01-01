@@ -1,6 +1,5 @@
 package com.paipocket
 
-import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -11,14 +10,11 @@ import android.os.Handler
 import android.os.Looper
 import android.view.View
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.min
 
 /**
- * 2D hanging illusion for the single-layer sprite:
- * the hood/head stays attached to the grab point while the lower body
- * swings independently underneath it. This is an interim rig until
- * dedicated separated body-part artwork is added.
+ * Lightweight segmented 2D rig using overlapping crops from each sprite frame.
+ * The hood/head stays at the grab point; torso and legs swing below it.
  */
 class PetCharacterView(context: Context) : View(context) {
     private val sprite: Bitmap = context.assets.open("pai_sprite_sheet_small.png").use {
@@ -41,12 +37,9 @@ class PetCharacterView(context: Context) : View(context) {
     private var framePosition = 0
     private var frameDelay = 760L
     private var dragging = false
-    private var bodyAngle = 0f
+    private var torsoAngle = 0f
     private var legAngle = 0f
-    private var swingVelocity = 0f
-    private var lastMotionX = 0f
-    private var lastFrameNanos = 0L
-    private var settleAnimator: ValueAnimator? = null
+    private var angularVelocity = 0f
 
     private val animator = object : Runnable {
         override fun run() {
@@ -61,19 +54,18 @@ class PetCharacterView(context: Context) : View(context) {
 
     private val physics = object : Runnable {
         override fun run() {
-            if (!dragging && (abs(bodyAngle) > 0.25f || abs(swingVelocity) > 0.08f)) {
-                val dt = 0.016f
-                // Damped pendulum: gravity pulls the body down; damping removes excess swing.
-                val acceleration = (-bodyAngle * 0.095f) - (swingVelocity * 0.16f)
-                swingVelocity += acceleration * dt * 60f
-                bodyAngle += swingVelocity * dt * 60f
-                legAngle += ((bodyAngle * 0.42f) - legAngle) * 0.12f
+            if (dragging) return
+            val acceleration = -torsoAngle * 0.10f - angularVelocity * 0.20f
+            angularVelocity += acceleration
+            torsoAngle += angularVelocity
+            legAngle += (torsoAngle * 0.55f - legAngle) * 0.16f
+            if (abs(torsoAngle) > 0.18f || abs(angularVelocity) > 0.12f) {
                 invalidate()
                 handler.postDelayed(this, 16L)
-            } else if (!dragging) {
-                bodyAngle = 0f
+            } else {
+                torsoAngle = 0f
                 legAngle = 0f
-                swingVelocity = 0f
+                angularVelocity = 0f
                 invalidate()
             }
         }
@@ -85,6 +77,7 @@ class PetCharacterView(context: Context) : View(context) {
     }
 
     fun setAnimation(name: String) {
+        if (dragging) return
         val next = when (name) {
             "walk" -> walkFrames to 190L
             "run" -> runFrames to 130L
@@ -93,100 +86,118 @@ class PetCharacterView(context: Context) : View(context) {
             "happy" -> happyFrames to 360L
             else -> idleFrames to 760L
         }
-        if (frames === next.first && frameDelay == next.second && !dragging) return
-        dragging = false
+        if (frames === next.first && frameDelay == next.second) return
         frames = next.first
         frameDelay = next.second
         framePosition = 0
         handler.removeCallbacks(animator)
         handler.postDelayed(animator, frameDelay)
-        handler.removeCallbacks(physics)
-        handler.post(physics)
         invalidate()
     }
 
     fun setBeingDragged(value: Boolean) {
         dragging = value
-        settleAnimator?.cancel()
+        handler.removeCallbacks(physics)
         if (value) {
             frames = heldFrames
             framePosition = 0
             handler.removeCallbacks(animator)
-            handler.removeCallbacks(physics)
-            lastFrameNanos = 0L
+            // Start with a slight relaxed hang rather than a rigid upright pose.
+            torsoAngle = if (abs(torsoAngle) < 1f) 3f else torsoAngle
         } else {
             frames = idleFrames
             framePosition = 0
             frameDelay = 760L
             handler.removeCallbacks(animator)
             handler.postDelayed(animator, frameDelay)
-            handler.removeCallbacks(physics)
             handler.post(physics)
         }
         invalidate()
     }
 
-    /** Feed finger velocity in px/frame; the body trails behind the hood grip. */
+    /** Finger velocity adds swing to the body hanging below the hoodie grip. */
     fun setDragMotion(horizontalDelta: Float, verticalDelta: Float) {
         if (!dragging) return
-        val impulse = (-horizontalDelta * 0.11f) + (verticalDelta * 0.025f)
-        swingVelocity = (swingVelocity + impulse).coerceIn(-7f, 7f)
-        bodyAngle = (bodyAngle + impulse * 0.55f).coerceIn(-28f, 28f)
-        legAngle = (bodyAngle * 0.48f).coerceIn(-18f, 18f)
+        val impulse = (-horizontalDelta * 0.075f) + (verticalDelta * 0.018f)
+        angularVelocity = (angularVelocity + impulse).coerceIn(-5.5f, 5.5f)
+        torsoAngle = (torsoAngle + impulse * 0.65f).coerceIn(-24f, 24f)
+        legAngle = (torsoAngle * 0.62f).coerceIn(-17f, 17f)
         invalidate()
     }
 
-    private fun drawFrame(canvas: Canvas, frame: Int) {
-        val fw = sprite.width / 4
-        val fh = sprite.height / 4
-        val col = frame % 4
-        val row = frame / 4
-        source.set(col * fw, row * fh, (col + 1) * fw, (row + 1) * fh)
-
-        val scale = min(width.toFloat() / fw, height.toFloat() / fh)
-        val dw = (fw * scale).toInt()
-        val dh = (fh * scale).toInt()
-        val left = (width - dw) / 2
-        val top = (height - dh) / 2
-        destination.set(left, top, left + dw, top + dh)
-
-        if (!dragging) {
-            canvas.drawBitmap(sprite, source, destination, paint)
-            return
-        }
-
-        val gripX = width * 0.58f
-        val gripY = height * 0.29f
-
-        // Rotate the lower silhouette around the hood neckline.
-        canvas.save()
-        canvas.rotate(bodyAngle, gripX, gripY)
+    private fun drawCrop(
+        canvas: Canvas,
+        frameLeft: Int,
+        frameTop: Int,
+        frameWidth: Int,
+        frameHeight: Int,
+        scale: Float,
+        destLeft: Float,
+        destTop: Float,
+        cropTop: Int,
+        cropBottom: Int
+    ) {
+        source.set(
+            frameLeft,
+            frameTop + cropTop,
+            frameLeft + frameWidth,
+            frameTop + cropBottom
+        )
+        destination.set(
+            destLeft.toInt(),
+            (destTop + cropTop * scale).toInt(),
+            (destLeft + frameWidth * scale).toInt(),
+            (destTop + cropBottom * scale).toInt()
+        )
         canvas.drawBitmap(sprite, source, destination, paint)
-        canvas.restore()
-
-        // Keep the head and hood visually attached to the finger.
-        canvas.save()
-        canvas.clipRect(0f, 0f, width.toFloat(), height * 0.47f)
-        canvas.drawBitmap(sprite, source, destination, paint)
-        canvas.restore()
-
-        // Add a delayed leg follow-through for a dangling, less rigid pose.
-        canvas.save()
-        canvas.clipRect(0f, height * 0.70f, width.toFloat(), height.toFloat())
-        canvas.rotate(legAngle, width * 0.51f, height * 0.73f)
-        canvas.drawBitmap(sprite, source, destination, paint)
-        canvas.restore()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        drawFrame(canvas, frames[framePosition % frames.size])
+        val frame = frames[framePosition % frames.size]
+        val fw = sprite.width / 4
+        val fh = sprite.height / 4
+        val frameLeft = (frame % 4) * fw
+        val frameTop = (frame / 4) * fh
+        val scale = min(width.toFloat() / fw, height.toFloat() / fh)
+        val drawLeft = (width - fw * scale) / 2f
+        val drawTop = (height - fh * scale) / 2f
+
+        if (!dragging) {
+            source.set(frameLeft, frameTop, frameLeft + fw, frameTop + fh)
+            destination.set(
+                drawLeft.toInt(), drawTop.toInt(),
+                (drawLeft + fw * scale).toInt(), (drawTop + fh * scale).toInt()
+            )
+            canvas.drawBitmap(sprite, source, destination, paint)
+            return
+        }
+
+        // Approximate cut lines with overlap to avoid visible gaps between body parts.
+        val neckX = drawLeft + fw * scale * 0.58f
+        val neckY = drawTop + fh * scale * 0.43f
+        val hipX = drawLeft + fw * scale * 0.51f
+        val hipY = drawTop + fh * scale * 0.76f
+
+        // Legs: rotate around the hip with a little extra follow-through.
+        canvas.save()
+        canvas.rotate(torsoAngle + legAngle, hipX, hipY)
+        drawCrop(canvas, frameLeft, frameTop, fw, fh, scale, drawLeft, drawTop, 88, fh)
+        canvas.restore()
+
+        // Torso and arms: hang from the rear neckline of the hoodie.
+        canvas.save()
+        canvas.rotate(torsoAngle, neckX, neckY)
+        drawCrop(canvas, frameLeft, frameTop, fw, fh, scale, drawLeft, drawTop, 43, 101)
+        canvas.restore()
+
+        // Head and hood stay attached to the finger at the grab point.
+        drawCrop(canvas, frameLeft, frameTop, fw, fh, scale, drawLeft, drawTop, 0, 49)
     }
 
     override fun onDetachedFromWindow() {
         handler.removeCallbacks(animator)
         handler.removeCallbacks(physics)
-        settleAnimator?.cancel()
         super.onDetachedFromWindow()
     }
 
