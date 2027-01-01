@@ -1,18 +1,20 @@
 package com.paipocket
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
+import android.view.View
 import android.os.Handler
 import android.os.Looper
-import android.view.View
 
 /**
- * Sprite-sheet character renderer.
- * Sheet layout: 4 columns x 4 rows, each frame 128x138.
+ * Lightweight 4x4 sprite-sheet renderer.
+ * Idle is deliberately slow and mostly still; dragging holds a calm pose
+ * and adds a small tilt around the upper-back/hood area.
  */
 class PetCharacterView(context: Context) : View(context) {
     private val sprite: Bitmap = context.assets.open("pai_sprite_sheet_small.png").use {
@@ -23,22 +25,29 @@ class PetCharacterView(context: Context) : View(context) {
     private val destination = Rect()
     private val handler = Handler(Looper.getMainLooper())
 
-    private val idleFrames = intArrayOf(0, 1, 0, 2, 0, 3)
+    // Repeated neutral frames create long pauses between subtle blinks.
+    private val idleFrames = intArrayOf(0, 0, 0, 0, 1, 0, 0, 0, 0, 2)
     private val walkFrames = intArrayOf(4, 5, 6, 7)
     private val runFrames = intArrayOf(8, 9, 10, 11)
     private val sitFrames = intArrayOf(12)
     private val sleepFrames = intArrayOf(13)
     private val happyFrames = intArrayOf(14, 15)
+    private val heldFrames = intArrayOf(0)
 
     private var frames = idleFrames
     private var framePosition = 0
-    private var frameDelay = 420L
+    private var frameDelay = 760L
+    private var dragging = false
+    private var dragTilt = 0f
+    private var tiltAnimator: ValueAnimator? = null
 
     private val animator = object : Runnable {
         override fun run() {
             if (!isAttachedToWindow) return
-            framePosition = (framePosition + 1) % frames.size
-            invalidate()
+            if (frames.size > 1) {
+                framePosition = (framePosition + 1) % frames.size
+                invalidate()
+            }
             handler.postDelayed(this, frameDelay)
         }
     }
@@ -50,20 +59,64 @@ class PetCharacterView(context: Context) : View(context) {
 
     fun setAnimation(name: String) {
         val next = when (name) {
-            "walk" -> walkFrames to 170L
-            "run" -> runFrames to 115L
-            "sit" -> sitFrames to 700L
-            "sleep" -> sleepFrames to 900L
-            "happy" -> happyFrames to 260L
-            else -> idleFrames to 420L
+            "walk" -> walkFrames to 190L
+            "run" -> runFrames to 130L
+            "sit" -> sitFrames to 900L
+            "sleep" -> sleepFrames to 1100L
+            "happy" -> happyFrames to 360L
+            else -> idleFrames to 760L
         }
         if (frames === next.first && frameDelay == next.second) return
+        dragging = false
         frames = next.first
         frameDelay = next.second
         framePosition = 0
         handler.removeCallbacks(animator)
         handler.postDelayed(animator, frameDelay)
         invalidate()
+    }
+
+    fun setBeingDragged(value: Boolean) {
+        dragging = value
+        tiltAnimator?.cancel()
+        if (value) {
+            frames = heldFrames
+            framePosition = 0
+            frameDelay = 760L
+            handler.removeCallbacks(animator)
+        } else {
+            frames = idleFrames
+            framePosition = 0
+            frameDelay = 760L
+            handler.removeCallbacks(animator)
+            handler.postDelayed(animator, frameDelay)
+            animateTiltToRest()
+        }
+        invalidate()
+    }
+
+    fun setDragTilt(degrees: Float) {
+        if (!dragging) return
+        tiltAnimator?.cancel()
+        dragTilt = degrees.coerceIn(-13f, 13f)
+        invalidate()
+    }
+
+    private fun animateTiltToRest() {
+        val start = dragTilt
+        if (kotlin.math.abs(start) < 0.5f) {
+            dragTilt = 0f
+            invalidate()
+            return
+        }
+        tiltAnimator = ValueAnimator.ofFloat(start, 0f).apply {
+            duration = 230L
+            addUpdateListener {
+                dragTilt = it.animatedValue as Float
+                invalidate()
+            }
+            start()
+        }
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -81,24 +134,31 @@ class PetCharacterView(context: Context) : View(context) {
             (row + 1) * frameHeight
         )
 
-        // Preserve the character proportions and leave a little breathing room.
         val scale = minOf(width.toFloat() / frameWidth, height.toFloat() / frameHeight)
         val drawWidth = (frameWidth * scale).toInt()
         val drawHeight = (frameHeight * scale).toInt()
         val left = (width - drawWidth) / 2
         val top = (height - drawHeight) / 2
         destination.set(left, top, left + drawWidth, top + drawHeight)
+
+        // Rotate around the back/hood area, like the character is being lifted by the hoodie.
+        val pivotX = width * 0.56f
+        val pivotY = height * 0.27f
+        canvas.save()
+        canvas.rotate(dragTilt, pivotX, pivotY)
         canvas.drawBitmap(sprite, source, destination, paint)
+        canvas.restore()
     }
 
     override fun onDetachedFromWindow() {
         handler.removeCallbacks(animator)
+        tiltAnimator?.cancel()
         super.onDetachedFromWindow()
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         handler.removeCallbacks(animator)
-        handler.postDelayed(animator, frameDelay)
+        if (!dragging) handler.postDelayed(animator, frameDelay)
     }
 }
