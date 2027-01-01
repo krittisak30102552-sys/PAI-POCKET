@@ -7,14 +7,14 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
-import android.view.View
 import android.os.Handler
 import android.os.Looper
+import android.view.View
+import kotlin.math.abs
 
 /**
- * Lightweight 4x4 sprite-sheet renderer.
- * Idle is deliberately slow and mostly still; dragging holds a calm pose
- * and adds a small tilt around the upper-back/hood area.
+ * Sprite renderer with a hoodie-back grip point.
+ * When lifted, the grip stays near the finger while the body hangs and swings below it.
  */
 class PetCharacterView(context: Context) : View(context) {
     private val sprite: Bitmap = context.assets.open("pai_sprite_sheet_small.png").use {
@@ -25,7 +25,6 @@ class PetCharacterView(context: Context) : View(context) {
     private val destination = Rect()
     private val handler = Handler(Looper.getMainLooper())
 
-    // Repeated neutral frames create long pauses between subtle blinks.
     private val idleFrames = intArrayOf(0, 0, 0, 0, 1, 0, 0, 0, 0, 2)
     private val walkFrames = intArrayOf(4, 5, 6, 7)
     private val runFrames = intArrayOf(8, 9, 10, 11)
@@ -82,7 +81,6 @@ class PetCharacterView(context: Context) : View(context) {
         if (value) {
             frames = heldFrames
             framePosition = 0
-            frameDelay = 760L
             handler.removeCallbacks(animator)
         } else {
             frames = idleFrames
@@ -98,19 +96,19 @@ class PetCharacterView(context: Context) : View(context) {
     fun setDragTilt(degrees: Float) {
         if (!dragging) return
         tiltAnimator?.cancel()
-        dragTilt = degrees.coerceIn(-13f, 13f)
+        dragTilt = degrees.coerceIn(-18f, 18f)
         invalidate()
     }
 
     private fun animateTiltToRest() {
         val start = dragTilt
-        if (kotlin.math.abs(start) < 0.5f) {
+        if (abs(start) < 0.5f) {
             dragTilt = 0f
             invalidate()
             return
         }
         tiltAnimator = ValueAnimator.ofFloat(start, 0f).apply {
-            duration = 230L
+            duration = 360L
             addUpdateListener {
                 dragTilt = it.animatedValue as Float
                 invalidate()
@@ -122,10 +120,10 @@ class PetCharacterView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val frame = frames[framePosition % frames.size]
-        val column = frame % 4
-        val row = frame / 4
         val frameWidth = sprite.width / 4
         val frameHeight = sprite.height / 4
+        val column = frame % 4
+        val row = frame / 4
 
         source.set(
             column * frameWidth,
@@ -141,11 +139,15 @@ class PetCharacterView(context: Context) : View(context) {
         val top = (height - drawHeight) / 2
         destination.set(left, top, left + drawWidth, top + drawHeight)
 
-        // Rotate around the back/hood area, like the character is being lifted by the hoodie.
-        val pivotX = width * 0.56f
-        val pivotY = height * 0.27f
+        // Grip point is at the rear neckline of the hoodie; the rest of the body hangs below.
+        val hoodGripX = width * 0.58f
+        val hoodGripY = height * 0.29f
         canvas.save()
-        canvas.rotate(dragTilt, pivotX, pivotY)
+        canvas.rotate(dragTilt, hoodGripX, hoodGripY)
+        if (dragging) {
+            // A tiny downward body-settle makes the lifted pose feel suspended from the hood.
+            canvas.translate(0f, height * 0.012f)
+        }
         canvas.drawBitmap(sprite, source, destination, paint)
         canvas.restore()
     }
