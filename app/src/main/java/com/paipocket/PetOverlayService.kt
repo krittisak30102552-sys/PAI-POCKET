@@ -47,6 +47,7 @@ class PetOverlayService : Service() {
         var grabOffsetX = 0f
         var grabOffsetY = 0f
         var lastRawX = 0f
+        var lastRawY = 0f
 
         pet.setOnTouchListener { _, event ->
             when (event.action) {
@@ -56,6 +57,7 @@ class PetOverlayService : Service() {
                     startX = params.x
                     startY = params.y
                     lastRawX = event.rawX
+                    lastRawY = event.rawY
                     moved = false
 
                     // Keep the upper-back/hood point attached to the finger without jumping.
@@ -73,7 +75,8 @@ class PetOverlayService : Service() {
                         moved = true
                         pet.setBeingDragged(true)
                         val horizontalSpeed = event.rawX - lastRawX
-                        pet.setDragTilt((-horizontalSpeed * 0.55f).coerceIn(-13f, 13f))
+                        val verticalSpeed = event.rawY - lastRawY
+                        pet.setDragMotion(horizontalSpeed, verticalSpeed)
                     }
 
                     val gripX = event.rawX - grabOffsetX
@@ -84,6 +87,7 @@ class PetOverlayService : Service() {
                     )
                     params.y = (gripY - pet.height * 0.29f).toInt().coerceAtLeast(0)
                     lastRawX = event.rawX
+                    lastRawY = event.rawY
                     runCatching { windowManager.updateViewLayout(pet, params) }
                     true
                 }
