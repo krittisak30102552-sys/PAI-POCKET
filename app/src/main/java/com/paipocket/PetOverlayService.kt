@@ -22,7 +22,7 @@ class PetOverlayService : Service() {
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
         val pet = PetCharacterView(this).apply {
-            contentDescription = "PAI POCKET character. Tap to chat, drag to move."
+            contentDescription = "PAI POCKET character. Tap to chat, drag to lift by hoodie."
             isClickable = true
         }
 
@@ -44,6 +44,9 @@ class PetOverlayService : Service() {
         var startX = 0
         var startY = 0
         var moved = false
+        var grabOffsetX = 0f
+        var grabOffsetY = 0f
+        var lastRawX = 0f
 
         pet.setOnTouchListener { _, event ->
             when (event.action) {
@@ -52,27 +55,40 @@ class PetOverlayService : Service() {
                     downY = event.rawY
                     startX = params.x
                     startY = params.y
+                    lastRawX = event.rawX
                     moved = false
+
+                    // Keep the upper-back/hood point attached to the finger without jumping.
+                    val gripX = params.x + pet.width * 0.56f
+                    val gripY = params.y + pet.height * 0.27f
+                    grabOffsetX = event.rawX - gripX
+                    grabOffsetY = event.rawY - gripY
+                    pet.setBeingDragged(false)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downX).toInt()
-                    val dy = (event.rawY - downY).toInt()
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
                     if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
                         moved = true
-                        pet.setAnimation("walk")
+                        pet.setBeingDragged(true)
+                        val horizontalSpeed = event.rawX - lastRawX
+                        pet.setDragTilt((-horizontalSpeed * 0.55f).coerceIn(-13f, 13f))
                     }
 
-                    params.x = (startX + dx).coerceIn(
+                    val gripX = event.rawX - grabOffsetX
+                    val gripY = event.rawY - grabOffsetY
+                    params.x = (gripX - pet.width * 0.56f).toInt().coerceIn(
                         0,
                         (resources.displayMetrics.widthPixels - params.width).coerceAtLeast(0)
                     )
-                    params.y = (startY + dy).coerceAtLeast(0)
+                    params.y = (gripY - pet.height * 0.27f).toInt().coerceAtLeast(0)
+                    lastRawX = event.rawX
                     runCatching { windowManager.updateViewLayout(pet, params) }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    pet.setAnimation("idle")
+                    pet.setBeingDragged(false)
                     if (event.action == MotionEvent.ACTION_UP && !moved) {
                         val intent = Intent(this, ChatActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
