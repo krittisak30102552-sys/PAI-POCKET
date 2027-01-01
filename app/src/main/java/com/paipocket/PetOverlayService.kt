@@ -6,13 +6,12 @@ import android.graphics.PixelFormat
 import android.os.IBinder
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
 import kotlin.math.abs
 
 class PetOverlayService : Service() {
     private lateinit var windowManager: WindowManager
-    private var petView: View? = null
+    private var petView: PetCharacterView? = null
     private lateinit var params: WindowManager.LayoutParams
 
     private fun dp(value: Int): Int =
@@ -28,7 +27,7 @@ class PetOverlayService : Service() {
         }
 
         params = WindowManager.LayoutParams(
-            dp(104),
+            dp(120),
             dp(130),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
@@ -59,20 +58,22 @@ class PetOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
-                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
+                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
+                        moved = true
+                        pet.setAnimation("walk")
+                    }
 
                     params.x = (startX + dx).coerceIn(
                         0,
                         (resources.displayMetrics.widthPixels - params.width).coerceAtLeast(0)
                     )
                     params.y = (startY + dy).coerceAtLeast(0)
-                    runCatching {
-                        windowManager.updateViewLayout(pet, params)
-                    }
+                    runCatching { windowManager.updateViewLayout(pet, params) }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    pet.setAnimation("idle")
+                    if (event.action == MotionEvent.ACTION_UP && !moved) {
                         val intent = Intent(this, ChatActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
