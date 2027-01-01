@@ -8,7 +8,6 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.widget.TextView
 import kotlin.math.abs
 
 class PetOverlayService : Service() {
@@ -16,28 +15,29 @@ class PetOverlayService : Service() {
     private var petView: View? = null
     private lateinit var params: WindowManager.LayoutParams
 
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        val pet = TextView(this).apply {
-            text = "🐾"
-            textSize = 42f
-            gravity = Gravity.CENTER
-            setPadding(14, 10, 14, 10)
-            setBackgroundResource(android.R.drawable.dialog_holo_light_frame)
-            contentDescription = "PAI POCKET pet. Tap to chat, drag to move."
+
+        val pet = PetCharacterView(this).apply {
+            contentDescription = "PAI POCKET character. Tap to chat, drag to move."
+            isClickable = true
         }
+
         params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            dp(104),
+            dp(130),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = 24
-            y = 180
+            x = dp(16)
+            y = dp(150)
         }
 
         var downX = 0f
@@ -45,6 +45,7 @@ class PetOverlayService : Service() {
         var startX = 0
         var startY = 0
         var moved = false
+
         pet.setOnTouchListener { _, event ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -58,10 +59,16 @@ class PetOverlayService : Service() {
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - downX).toInt()
                     val dy = (event.rawY - downY).toInt()
-                    if (abs(dx) > 6 || abs(dy) > 6) moved = true
-                    params.x = startX + dx
-                    params.y = startY + dy
-                    windowManager.updateViewLayout(pet, params)
+                    if (abs(dx) > dp(6) || abs(dy) > dp(6)) moved = true
+
+                    params.x = (startX + dx).coerceIn(
+                        0,
+                        (resources.displayMetrics.widthPixels - params.width).coerceAtLeast(0)
+                    )
+                    params.y = (startY + dy).coerceAtLeast(0)
+                    runCatching {
+                        windowManager.updateViewLayout(pet, params)
+                    }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
@@ -76,12 +83,15 @@ class PetOverlayService : Service() {
                 else -> false
             }
         }
+
         petView = pet
         windowManager.addView(pet, params)
     }
 
     override fun onDestroy() {
-        petView?.let { windowManager.removeView(it) }
+        petView?.let { view ->
+            runCatching { windowManager.removeView(view) }
+        }
         petView = null
         super.onDestroy()
     }
