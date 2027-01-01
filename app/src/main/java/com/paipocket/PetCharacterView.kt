@@ -44,9 +44,9 @@ class PetCharacterView(context: Context) : View(context) {
         val hoodie = Path().apply {
             moveTo(43f, 72f)
             cubicTo(30f, 75f, 27f, 89f, 29f, 111f)
-            quadraticTo(30f, 120f, 40f, 121f)
+            quadTo(30f, 120f, 40f, 121f)
             lineTo(80f, 121f)
-            quadraticTo(91f, 119f, 91f, 109f)
+            quadTo(91f, 119f, 91f, 109f)
             cubicTo(92f, 88f, 86f, 75f, 76f, 72f)
             close()
         }
@@ -95,8 +95,8 @@ class PetCharacterView(context: Context) : View(context) {
         val hair = Path().apply {
             moveTo(31f, 49f)
             lineTo(27f, 28f)
-            quadraticTo(29f, 8f, 50f, 9f)
-            quadraticTo(75f, 2f, 89f, 23f)
+            quadTo(29f, 8f, 50f, 9f)
+            quadTo(75f, 2f, 89f, 23f)
             lineTo(91f, 51f)
             lineTo(83f, 43f)
             lineTo(81f, 66f)
@@ -114,8 +114,8 @@ class PetCharacterView(context: Context) : View(context) {
         paint.color = color("#211E28")
         val fringe = Path().apply {
             moveTo(31f, 39f)
-            quadraticTo(38f, 19f, 54f, 22f)
-            quadraticTo(66f, 12f, 82f, 29f)
+            quadTo(38f, 19f, 54f, 22f)
+            quadTo(66f, 12f, 82f, 29f)
             lineTo(76f, 42f)
             lineTo(65f, 36f)
             lineTo(57f, 45f)
