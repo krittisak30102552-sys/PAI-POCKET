@@ -25,9 +25,11 @@ class PetCharacterView(context: Context) : View(context) {
     private val destination = Rect()
     private val handler = Handler(Looper.getMainLooper())
 
-    private val idleFrames = intArrayOf(0, 0, 0, 0, 1, 0, 0, 0, 0, 2)
+    // The 4x4 sheet is the artwork source. Frames are selected, never redrawn.
+    private val idleFrames = intArrayOf(0, 1, 2, 3)
     private val walkFrames = intArrayOf(4, 5, 6, 7)
-    private val runFrames = intArrayOf(8, 9, 10, 11)
+    // The sheet has no separate running cycle; use the walk cycle at a faster rate.
+    private val runFrames = intArrayOf(4, 5, 6, 7)
     private val sitFrames = intArrayOf(12)
     private val sleepFrames = intArrayOf(13)
     private val happyFrames = intArrayOf(14, 15)
@@ -80,7 +82,7 @@ class PetCharacterView(context: Context) : View(context) {
         if (dragging) return
         val next = when (name) {
             "walk" -> walkFrames to 190L
-            "run" -> runFrames to 130L
+            "run" -> runFrames to 105L
             "sit" -> sitFrames to 900L
             "sleep" -> sleepFrames to 1100L
             "happy" -> happyFrames to 360L
