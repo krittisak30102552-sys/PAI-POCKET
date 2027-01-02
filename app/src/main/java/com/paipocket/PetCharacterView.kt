@@ -4,21 +4,17 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Rect
-import android.graphics.RectF
 import android.os.Handler
 import android.os.Looper
 import android.view.View
 import kotlin.math.abs
 import kotlin.math.min
-import kotlin.math.sin
 
 /**
- * Normal states use the existing sprite sheet. Held state is a 60-pose procedural
- * animation: the hood grip stays fixed while the hoodie, arms and legs lag behind.
+ * Lightweight segmented 2D rig using overlapping crops from each sprite frame.
+ * The hood/head stays at the grab point; torso and legs swing below it.
  */
 class PetCharacterView(context: Context) : View(context) {
     private val sprite: Bitmap = context.assets.open("pai_sprite_sheet_small.png").use {
@@ -35,29 +31,24 @@ class PetCharacterView(context: Context) : View(context) {
     private val sitFrames = intArrayOf(12)
     private val sleepFrames = intArrayOf(13)
     private val happyFrames = intArrayOf(14, 15)
+    private val heldFrames = intArrayOf(0)
 
     private var frames = idleFrames
     private var framePosition = 0
     private var frameDelay = 760L
     private var dragging = false
     private var torsoAngle = 0f
+    private var legAngle = 0f
     private var angularVelocity = 0f
-    private var heldFrame = 0
 
     private val animator = object : Runnable {
         override fun run() {
             if (!isAttachedToWindow) return
-            if (dragging) {
-                heldFrame = (heldFrame + 1) % 60
+            if (frames.size > 1) {
+                framePosition = (framePosition + 1) % frames.size
                 invalidate()
-                handler.postDelayed(this, 33L)
-            } else {
-                if (frames.size > 1) {
-                    framePosition = (framePosition + 1) % frames.size
-                    invalidate()
-                }
-                handler.postDelayed(this, frameDelay)
             }
+            handler.postDelayed(this, frameDelay)
         }
     }
 
@@ -67,11 +58,13 @@ class PetCharacterView(context: Context) : View(context) {
             val acceleration = -torsoAngle * 0.10f - angularVelocity * 0.20f
             angularVelocity += acceleration
             torsoAngle += angularVelocity
+            legAngle += (torsoAngle * 0.55f - legAngle) * 0.16f
             if (abs(torsoAngle) > 0.18f || abs(angularVelocity) > 0.12f) {
                 invalidate()
                 handler.postDelayed(this, 16L)
             } else {
                 torsoAngle = 0f
+                legAngle = 0f
                 angularVelocity = 0f
                 invalidate()
             }
@@ -105,136 +98,62 @@ class PetCharacterView(context: Context) : View(context) {
     fun setBeingDragged(value: Boolean) {
         dragging = value
         handler.removeCallbacks(physics)
-        handler.removeCallbacks(animator)
         if (value) {
-            heldFrame = 0
-            handler.postDelayed(animator, 33L)
-        } else {
+            frames = heldFrames
             framePosition = 0
+            handler.removeCallbacks(animator)
+            // Start with a slight relaxed hang rather than a rigid upright pose.
+            torsoAngle = if (abs(torsoAngle) < 1f) 3f else torsoAngle
+        } else {
             frames = idleFrames
+            framePosition = 0
             frameDelay = 760L
+            handler.removeCallbacks(animator)
             handler.postDelayed(animator, frameDelay)
             handler.post(physics)
         }
         invalidate()
     }
 
-    /** Finger movement adds momentum to the hanging body. */
+    /** Finger velocity adds swing to the body hanging below the hoodie grip. */
     fun setDragMotion(horizontalDelta: Float, verticalDelta: Float) {
         if (!dragging) return
         val impulse = (-horizontalDelta * 0.075f) + (verticalDelta * 0.018f)
         angularVelocity = (angularVelocity + impulse).coerceIn(-5.5f, 5.5f)
         torsoAngle = (torsoAngle + impulse * 0.65f).coerceIn(-24f, 24f)
+        legAngle = (torsoAngle * 0.62f).coerceIn(-17f, 17f)
         invalidate()
     }
 
-    private fun drawHeldCharacter(canvas: Canvas) {
-        val sx = width / 120f
-        val sy = height / 130f
-        val phase = heldFrame * (Math.PI * 2.0 / 60.0)
-        val naturalSwing = sin(phase).toFloat() * 7.5f
-        val angle = (torsoAngle + naturalSwing).coerceIn(-32f, 32f)
-        val follow = sin(phase - 0.55).toFloat()
-
-        canvas.save()
-        canvas.scale(sx, sy)
-
-        // The grip is the back neckline of the hood and never moves within the view.
-        val gripX = 70f
-        val gripY = 47f
-
-        // Loose arms and legs follow the body with a delayed pendulum motion.
-        canvas.save()
-        canvas.rotate(angle * 0.78f, gripX, gripY + 32f)
-
-        paint.color = Color.rgb(28, 27, 35)
-        paint.strokeWidth = 8f
-        paint.strokeCap = Paint.Cap.ROUND
-        canvas.drawLine(49f, 69f, 39f + follow * 5f, 91f + follow * 3f, paint)
-        canvas.drawLine(88f, 68f, 99f - follow * 5f, 89f - follow * 2f, paint)
-
-        // Oversized hoodie body.
-        val hoodie = Path().apply {
-            moveTo(51f, 43f)
-            quadTo(69f, 36f, 88f, 46f)
-            lineTo(94f, 84f)
-            quadTo(72f, 94f, 47f, 83f)
-            close()
-        }
-        paint.color = Color.rgb(30, 29, 38)
-        canvas.drawPath(hoodie, paint)
-        paint.color = Color.rgb(63, 58, 82)
-        paint.strokeWidth = 2f
-        canvas.drawLine(70f, 53f, 70f, 84f, paint)
-        canvas.drawCircle(66f, 58f, 1.5f, paint)
-        canvas.drawCircle(74f, 58f, 1.5f, paint)
-
-        // Shorts and dangling legs.
-        paint.color = Color.rgb(22, 22, 29)
-        canvas.drawRoundRect(RectF(49f, 78f, 91f, 96f), 6f, 6f, paint)
-        paint.color = Color.rgb(224, 190, 174)
-        paint.strokeWidth = 9f
-        canvas.drawLine(58f, 91f, 54f + follow * 4f, 116f, paint)
-        canvas.drawLine(81f, 91f, 86f - follow * 4f, 115f, paint)
-        paint.color = Color.rgb(35, 33, 43)
-        canvas.drawRoundRect(RectF(45f + follow * 4f, 111f, 61f + follow * 4f, 120f), 4f, 4f, paint)
-        canvas.drawRoundRect(RectF(79f - follow * 4f, 110f, 96f - follow * 4f, 119f), 4f, 4f, paint)
-        canvas.restore()
-
-        // Head and hood remain close to the fixed grab point.
-        paint.color = Color.rgb(27, 26, 35)
-        canvas.drawOval(RectF(42f, 8f, 91f, 60f), paint)
-        paint.color = Color.rgb(224, 190, 174)
-        canvas.drawOval(RectF(48f, 15f, 86f, 56f), paint)
-
-        // Short dark wolfcut hair and side locks.
-        paint.color = Color.rgb(39, 35, 43)
-        val hair = Path().apply {
-            moveTo(47f, 34f)
-            quadTo(43f, 7f, 65f, 8f)
-            quadTo(91f, 5f, 89f, 31f)
-            lineTo(83f, 25f)
-            lineTo(79f, 37f)
-            lineTo(73f, 27f)
-            lineTo(65f, 35f)
-            lineTo(57f, 27f)
-            lineTo(53f, 42f)
-            close()
-        }
-        canvas.drawPath(hair, paint)
-        canvas.drawOval(RectF(44f, 31f, 54f, 53f), paint)
-        canvas.drawOval(RectF(81f, 30f, 90f, 51f), paint)
-
-        // Eyes, small mouth and purple hair clip.
-        paint.color = Color.rgb(91, 91, 125)
-        canvas.drawOval(RectF(57f, 36f, 63f, 43f), paint)
-        canvas.drawOval(RectF(72f, 36f, 78f, 43f), paint)
-        paint.color = Color.rgb(48, 39, 51)
-        canvas.drawCircle(60f, 39f, 2f, paint)
-        canvas.drawCircle(75f, 39f, 2f, paint)
-        paint.color = Color.rgb(126, 100, 190)
-        canvas.drawRoundRect(RectF(77f, 16f, 87f, 20f), 2f, 2f, paint)
-        paint.color = Color.rgb(130, 76, 88)
-        paint.strokeWidth = 1.5f
-        canvas.drawLine(66f, 48f, 70f, 48f, paint)
-
-        // Hood collar wraps around the back neckline where the finger holds.
-        paint.color = Color.rgb(48, 45, 58)
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 7f
-        canvas.drawArc(RectF(45f, 34f, 91f, 64f), 5f, 170f, false, paint)
-        paint.style = Paint.Style.FILL
-
-        canvas.restore()
+    private fun drawCrop(
+        canvas: Canvas,
+        frameLeft: Int,
+        frameTop: Int,
+        frameWidth: Int,
+        frameHeight: Int,
+        scale: Float,
+        destLeft: Float,
+        destTop: Float,
+        cropTop: Int,
+        cropBottom: Int
+    ) {
+        source.set(
+            frameLeft,
+            frameTop + cropTop,
+            frameLeft + frameWidth,
+            frameTop + cropBottom
+        )
+        destination.set(
+            destLeft.toInt(),
+            (destTop + cropTop * scale).toInt(),
+            (destLeft + frameWidth * scale).toInt(),
+            (destTop + cropBottom * scale).toInt()
+        )
+        canvas.drawBitmap(sprite, source, destination, paint)
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (dragging) {
-            drawHeldCharacter(canvas)
-            return
-        }
-
         val frame = frames[framePosition % frames.size]
         val fw = sprite.width / 4
         val fh = sprite.height / 4
@@ -243,12 +162,37 @@ class PetCharacterView(context: Context) : View(context) {
         val scale = min(width.toFloat() / fw, height.toFloat() / fh)
         val drawLeft = (width - fw * scale) / 2f
         val drawTop = (height - fh * scale) / 2f
-        source.set(frameLeft, frameTop, frameLeft + fw, frameTop + fh)
-        destination.set(
-            drawLeft.toInt(), drawTop.toInt(),
-            (drawLeft + fw * scale).toInt(), (drawTop + fh * scale).toInt()
-        )
-        canvas.drawBitmap(sprite, source, destination, paint)
+
+        if (!dragging) {
+            source.set(frameLeft, frameTop, frameLeft + fw, frameTop + fh)
+            destination.set(
+                drawLeft.toInt(), drawTop.toInt(),
+                (drawLeft + fw * scale).toInt(), (drawTop + fh * scale).toInt()
+            )
+            canvas.drawBitmap(sprite, source, destination, paint)
+            return
+        }
+
+        // Approximate cut lines with overlap to avoid visible gaps between body parts.
+        val neckX = drawLeft + fw * scale * 0.58f
+        val neckY = drawTop + fh * scale * 0.43f
+        val hipX = drawLeft + fw * scale * 0.51f
+        val hipY = drawTop + fh * scale * 0.76f
+
+        // Legs: rotate around the hip with a little extra follow-through.
+        canvas.save()
+        canvas.rotate(torsoAngle + legAngle, hipX, hipY)
+        drawCrop(canvas, frameLeft, frameTop, fw, fh, scale, drawLeft, drawTop, 88, fh)
+        canvas.restore()
+
+        // Torso and arms: hang from the rear neckline of the hoodie.
+        canvas.save()
+        canvas.rotate(torsoAngle, neckX, neckY)
+        drawCrop(canvas, frameLeft, frameTop, fw, fh, scale, drawLeft, drawTop, 43, 101)
+        canvas.restore()
+
+        // Head and hood stay attached to the finger at the grab point.
+        drawCrop(canvas, frameLeft, frameTop, fw, fh, scale, drawLeft, drawTop, 0, 49)
     }
 
     override fun onDetachedFromWindow() {
@@ -260,6 +204,6 @@ class PetCharacterView(context: Context) : View(context) {
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         handler.removeCallbacks(animator)
-        handler.postDelayed(animator, if (dragging) 33L else frameDelay)
+        if (!dragging) handler.postDelayed(animator, frameDelay)
     }
 }
